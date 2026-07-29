@@ -1,0 +1,547 @@
+openapi: 3.0.3
+info:
+  title: TA Assessment API
+  description: REST API for managing technical assessment submissions and reviews.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      tags: [System]
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  timestamp:
+                    type: string
+                    format: date-time
+
+  /api/v1/brief/{token}:
+    get:
+      summary: Fetch assessment brief by candidate token
+      tags: [Candidate]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Private candidate token (raw, unhashed)
+      responses:
+        '200':
+          description: Assessment brief with candidate info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidate:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                        example: Ada Lovelace
+                      email:
+                        type: string
+                        example: ada@example.com
+                  assessment:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      role:
+                        type: string
+                        example: Backend Engineer
+                      title:
+                        type: string
+                        example: Build a Technical Assessment API
+                      body:
+                        type: string
+                  submission_status:
+                    type: string
+                    enum: [pending, submitted, under_review, reviewed, rejected, accepted]
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/submissions/{token}:
+    post:
+      summary: Submit assessment work
+      tags: [Candidate]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [work_link, time_taken_minutes]
+              properties:
+                work_link:
+                  type: string
+                  format: uri
+                  example: https://github.com/ada/assessment-api
+                file_reference:
+                  type: string
+                  example: uploads/abc123/solution.zip
+                time_taken_minutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                  example: 480
+                notes:
+                  type: string
+                  example: Focused on API design and testing coverage.
+                challenges:
+                  type: string
+                  example: Time management with the async job design.
+      responses:
+        '201':
+          description: Submission created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    example: submitted
+                  submitted_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          description: Rate limit exceeded
+
+  /api/v1/uploads/presign:
+    post:
+      summary: Get a presigned upload URL (stub)
+      tags: [Candidate]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename:
+                  type: string
+                  example: solution.zip
+      responses:
+        '200':
+          description: Presigned upload details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  upload_url:
+                    type: string
+                    example: https://s3.example.com/assessments/uploads/uuid/solution.zip?X-Amz-Signature=stub
+                  file_reference:
+                    type: string
+                    example: uploads/uuid/solution.zip
+                  expires_in:
+                    type: integer
+                    example: 3600
+
+  /api/v1/auth/login:
+    post:
+      summary: Reviewer login
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: sarah.chen@company.com
+                password:
+                  type: string
+                  example: reviewer123
+      responses:
+        '200':
+          description: JWT token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  expires_in_seconds:
+                    type: integer
+                    example: 7200
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/submissions:
+    get:
+      summary: List submissions with filtering and pagination
+      tags: [Reviewer]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+          example: Backend Engineer
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, submitted, under_review, reviewed, rejected, accepted]
+        - name: score_min
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100
+        - name: score_max
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100
+        - name: city
+          in: query
+          schema:
+            type: string
+        - name: submitted_after
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: submitted_before
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Paginated submission list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        status:
+                          type: string
+                        scan_status:
+                          type: string
+                        submitted_at:
+                          type: string
+                          format: date-time
+                        candidate:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            email:
+                              type: string
+                            city:
+                              type: string
+                        assessment:
+                          type: object
+                          properties:
+                            role:
+                              type: string
+                            title:
+                              type: string
+                        review:
+                          type: object
+                          nullable: true
+                          properties:
+                            score:
+                              type: integer
+                            decision:
+                              type: string
+                  pagination:
+                    type: object
+                    properties:
+                      page:
+                        type: integer
+                      limit:
+                        type: integer
+                      total:
+                        type: integer
+                      total_pages:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/submissions/{id}:
+    get:
+      summary: Get submission detail
+      tags: [Reviewer]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Full submission with candidate, brief, and review
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                  scan_status:
+                    type: string
+                  work_link:
+                    type: string
+                  file_reference:
+                    type: string
+                    nullable: true
+                  time_taken_minutes:
+                    type: integer
+                  notes:
+                    type: string
+                  challenges:
+                    type: string
+                    nullable: true
+                  submitted_at:
+                    type: string
+                    format: date-time
+                  candidate:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      city:
+                        type: string
+                  assessment:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      title:
+                        type: string
+                      body:
+                        type: string
+                  review:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      score:
+                        type: integer
+                      decision:
+                        type: string
+                      private_note:
+                        type: string
+                      reviewer_email:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/submissions/{id}/review:
+    post:
+      summary: Add or update a review
+      tags: [Reviewer]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [score, decision]
+              properties:
+                score:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+                  example: 85
+                decision:
+                  type: string
+                  enum: [approved, rejected, needs_revision]
+                  example: approved
+                private_note:
+                  type: string
+                  example: Strong API design. Good error handling patterns.
+                re_review:
+                  type: boolean
+                  description: Set to true to override terminal-state check
+                  example: false
+      responses:
+        '201':
+          description: Review created/updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  submission_id:
+                    type: string
+                    format: uuid
+                  score:
+                    type: integer
+                  decision:
+                    type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Resource not found
+
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      fields:
+                        type: object
+                        additionalProperties:
+                          type: string
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Invalid request data
+              fields:
+                work_link: Only http/https URLs are allowed
+
+    Conflict:
+      description: Resource conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: CONFLICT
+              message: Submission already exists for this assessment
+
+    Unauthorized:
+      description: Authentication required or failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Missing or malformed Authorization header
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
